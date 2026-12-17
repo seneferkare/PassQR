@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PointeQR — Pointage Hors Ligne</title>
+  <link rel="manifest" href="./manifest.json" />
+  <!-- Scanner caméra (mis en cache via sw.js après 1er chargement) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #ffffff;
+      --primary: #0f172a;
+      --accent: #2563eb;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --err: #dc2626;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--primary); padding-bottom: 84px; }
+
+    header {
+      background: var(--primary); color: #fff; padding: 14px 16px;
+      display: flex; justify-content: space-between; align-items: center;
+      position: sticky; top: 0; z-index: 20;
+    }
+    header h1 { font-size: 1.05rem; font-weight: 700; letter-spacing: 0.2px; }
+    .clock { font-variant-numeric: tabular-nums; font-size: 0.9rem; background: rgba(255,255,255,0.14); padding: 4px 10px; border-radius: 99px; }
+
+    main { max-width: 680px; margin: 0 auto; padding: 14px; }
+    .tab-view { display: none; }
+    .tab-view.active { display: block; }
+
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 16px; margin-bottom: 14px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+    }
+    .card h2 { font-size: 0.95rem; margin-bottom: 10px; color: var(--primary); }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+
+    #reader { width: 100%; border-radius: 12px; overflow: hidden; background: #000; min-height: 240px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      border: none; border-radius: 10px; padding: 11px 16px;
+      font-size: 0.92rem; font-weight: 600; cursor: pointer; width: 100%;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-dark { background: var(--primary); color: #fff; }
+    .btn-danger { background: #fee2e2; color: var(--err); }
+    .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--primary); }
+    .btn-sm { padding: 7px 10px; font-size: 0.8rem; width: auto; }
+    .btn-row { display: flex; gap: 8px; margin-top: 10px; }
+
+    #scan-overlay {
+      position: fixed; inset: 0; z-index: 100;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      padding: 24px; text-align: center; color: #fff;
+    }
+    #scan-overlay.show { display: flex; }
+    #scan-overlay.ok { background: var(--ok); }
+    #scan-overlay.warn { background: var(--warn); }
+    #scan-overlay.err { background: var(--err); }
+    #scan-overlay .ov-badge { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 1px; background: rgba(255,255,255,0.22); padding: 6px 14px; border-radius: 99px; margin-bottom: 18px; font-weight: 700; }
+    #scan-overlay .ov-name { font-size: 2.3rem; font-weight: 800; line-height: 1.15; margin-bottom: 10px; }
+    #scan-overlay .ov-detail { font-size: 1.25rem; font-weight: 600; opacity: 0.95; margin-bottom: 8px; }
+    #scan-overlay .ov-sub { font-size: 0.95rem; opacity: 0.85; margin-bottom: 26px; }
+    #scan-overlay button { background: rgba(255,255,255,0.22); color: #fff; border: 1px solid rgba(255,255,255,0.5); padding: 12px 28px; border-radius: 99px; font-size: 1rem; font-weight: 700; cursor: pointer; }
+
+    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+    .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 6px; text-align: center; }
+    .stat .num { font-size: 1.35rem; font-weight: 800; }
+    .stat .lbl { font-size: 0.7rem; color: var(--muted); margin-top: 2px; }
+    .stat.ok .num { color: var(--ok); }
+    .stat.warn .num { color: var(--warn); }
+    .stat.err .num { color: var(--err); }
+
+    label { display: block; font-size: 0.82rem; font-weight: 600; margin: 10px 0 4px; color: var(--muted); }
+    input, select {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+      border-radius: 10px; font-size: 0.95rem; background: #fff; color: var(--primary);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .list-item {
+      border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+      margin-bottom: 8px; background: #fff; display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .list-item .info { flex: 1; }
+    .list-item .title { font-weight: 700; font-size: 0.95rem; }
+    .list-item .meta { font-size: 0.8rem; color: var(--muted); margin-top: 3px; }
+    .pill {
+      display: inline-block; padding: 3px 8px; border-radius: 99px;
+      font-size: 0.72rem; font-weight: 700; white-space: nowrap;
+    }
+    .pill.ok { background: #dcfce7; color: #166534; }
+    .pill.warn { background: #fef3c7; color: #92400e; }
+    .pill.err { background: #fee2e2; color: #991b1b; }
+    .pill.gray { background: #e2e8f0; color: #334155; }
+
+    .chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px; }
+    .chip {
+      padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border);
+      background: #fff; font-size: 0.8rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    .chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+    #badge-modal {
+      position: fixed; inset: 0; background: rgba(15,23,42,0.72); z-index: 90;
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    #badge-modal.show { display: flex; }
+    .badge-card {
+      background: #fff; border-radius: 16px; padding: 24px; max-width: 320px; width: 100%; text-align: center;
+    }
+    #qr-container { display: flex; justify-content: center; margin: 16px 0; }
+    #qr-container canvas { border-radius: 8px; }
+    .badge-card h3 { font-size: 1.25rem; margin-bottom: 4px; }
+
+    nav {
+      position: fixed; bottom: 0; left: 0; right: 0; height: 68px;
+      background: #fff; border-top: 1px solid var(--border);
+      display: flex; z-index: 30;
+    }
+    nav button {
+      flex: 1; border: none; background: transparent; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      font-size: 0.75rem; font-weight: 600; color: var(--muted); gap: 4px;
+    }
+    nav button.active { color: var(--accent); }
+    nav button span.icon { font-size: 1.25rem; }
+
+    @media print {
+      header, nav, .no-print, main { display: none !important; }
+      #badge-modal { position: static; background: none; display: block !important; }
+      .badge-card { border: 2px dashed #000; margin: 0 auto; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>PointeQR • Hors Ligne</h1>
+  <div class="clock" id="live-clock">--:--:--</div>
+</header>
+
+<main>
+  <!-- TAB 1: SCANNER -->
+  <section id="tab-scan" class="tab-view active">
+    <div class="card">
+      <h2>Scanner un badge employé</h2>
+      <div id="reader"></div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="btn-start-cam" onclick="startCamera()">Démarrer la caméra</button>
+        <button class="btn btn-outline" id="btn-stop-cam" onclick="stopCamera()" style="display:none;">Arrêter</button>
+      </div>
+      <p class="muted" style="margin-top:8px;">
+        1er scan = <strong>Arrivée</strong> &bull; 2e scan = <strong>Départ</strong> (supporte les gardes de nuit 19:00 → 07:00).
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>Test rapide (sans caméra)</h2>
+      <p class="muted" style="margin-bottom:8px;">Sélectionne un employé pour simuler un scan de son badge QR :</p>
+      <select id="sim-emp"></select>
+      <div class="btn-row">
+        <button class="btn btn-dark" onclick="simulateScan()">Simuler le scan maintenant</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Derniers pointages</h2>
+      <div id="recent-scans"></div>
+    </div>
+  </section>
+
+  <!-- TAB 2: JOURNAL / RAPPORT -->
+  <section id="tab-journal" class="tab-view">
+    <div class="card">
+      <div class="grid-2" style="align-items:end;">
+        <div>
+          <label for="journal-date" style="margin-top:0;">Journée de référence</label>
+          <input type="date" id="journal-date" onchange="renderJournal()" />
+        </div>
+        <div>
+          <button class="btn btn-outline" onclick="setTodayJournal()">Aujourd'hui</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat ok"><div class="num" id="st-present">0</div><div class="lbl">Présents</div></div>
+      <div class="stat warn"><div class="num" id="st-late">0</div><div class="lbl">Retards</div></div>
+      <div class="stat warn"><div class="num" id="st-early">0</div><div class="lbl">Dép. précoces</div></div>
+      <div class="stat err"><div class="num" id="st-absent">0</div><div class="lbl">Absents</div></div>
+    </div>
+
+    <div class="chips">
+      <button class="chip active" onclick="setFilter('all', this)">Tous</button>
+      <button class="chip" onclick="setFilter('late', this)">En retard</button>
+      <button class="chip" onclick="setFilter('early', this)">Départ précoce</button>
+      <button class="chip" onclick="setFilter('incomplete', this)">Incomplets</button>
+      <button class="chip" onclick="setFilter('absent', this)">Absents</button>
+    </div>
+
+    <div id="journal-list"></div>
+  </section>
+
+  <!-- TAB 3: ADMIN / BADGES -->
+  <section id="tab-admin" class="tab-view">
+    <div id="admin-lock" class="card">
+      <h2>Accès Admin / RH</h2>
+      <p class="muted" style="margin-bottom:8px;">Entrez le code PIN (par défaut : <strong>1234</strong>)</p>
+      <input type="password" id="pin-input" inputmode="numeric" placeholder="Code PIN" />
+      <div class="btn-row">
+        <button class="btn btn-primary" onclick="unlockAdmin()">Déverrouiller</button>
+      </div>
+    </div>
+
+    <div id="admin-content" style="display:none;">
+      <div class="card">
+        <h2>Ajouter un employé / Générer son badge</h2>
+        <label>Nom complet</label>
+        <input type="text" id="emp-name" placeholder="Ex: Claire Nguema" />
+        <label>Poste / Service</label>
+        <input type="text" id="emp-role" placeholder="Ex: Infirmière nuit, Caissier..." />
+        <div class="grid-2">
+          <div>
+            <label>Heure de début</label>
+            <input type="time" id="emp-start" value="08:00" />
+          </div>
+          <div>
+            <label>Heure de fin</label>
+            <input type="time" id="emp-end" value="17:00" />
+          </div>
+        </div>
+        <p class="muted" style="margin-top:6px;">Si la fin est avant le début (ex: 19:00 → 07:00), c'est traité automatiquement comme une <strong>garde de nuit</strong>.</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="addEmployee()">Enregistrer & créer le badge</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Employés enregistrés (<span id="emp-count">0</span>)</h2>
+        <div id="emp-list"></div>
+      </div>
+
+      <div class="card">
+        <h2>Paramètres</h2>
+        <div class="grid-2">
+          <div>
+            <label>Tolérance retard (min)</label>
+            <input type="number" id="cfg-tolerance" min="0" max="60" onchange="saveConfig()" />
+          </div>
+          <div>
+            <label>Nouveau code PIN</label>
+            <input type="text" id="cfg-pin" maxlength="6" onchange="saveConfig()" />
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-danger" onclick="clearAllLogs()">Effacer tous les pointages</button>
+          <button class="btn btn-outline" onclick="lockAdmin()">Verrouiller</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Fullscreen Scan Feedback Overlay -->
+<div id="scan-overlay" onclick="closeOverlay()">
+  <div class="ov-badge" id="ov-badge">ARRIVÉE</div>
+  <div class="ov-name" id="ov-name">Jean Mbarga</div>
+  <div class="ov-detail" id="ov-detail">À l'heure (08:02)</div>
+  <div class="ov-sub" id="ov-sub">Shift : 08:00 – 17:00</div>
+  <button>Appuyer pour continuer</button>
+</div>
+
+<!-- QR Badge Print Modal -->
+<div id="badge-modal">
+  <div class="badge-card">
+    <p class="muted" style="font-weight:700; text-transform:uppercase; letter-spacing:1px;">Badge d'accès</p>
+    <h3 id="bm-name">Nom</h3>
+    <p class="muted" id="bm-role">Poste</p>
+    <div id="qr-container"></div>
+    <p style="font-weight:700; font-size:0.95rem;" id="bm-shift">08:00 - 17:00</p>
+    <p class="muted" style="font-size:0.75rem; margin-top:4px;" id="bm-id">ID: EMP-01</p>
+    <div class="btn-row no-print" style="margin-top:16px;">
+      <button class="btn btn-primary" onclick="window.print()">Imprimer</button>
+      <button class="btn btn-outline" onclick="closeBadgeModal()">Fermer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Bottom Navigation -->
+<nav>
+  <button class="active" data-tab="scan" onclick="switchTab('scan', this)">
+    <span class="icon">📷</span>Scanner
+  </button>
+  <button data-tab="journal" onclick="switchTab('journal', this)">
+    <span class="icon">📋</span>Journal
+  </button>
+  <button data-tab="admin" onclick="switchTab('admin', this)">
+    <span class="icon">🪪</span>Badges / Admin
+  </button>
+</nav>
+
+<script>
+  // =========================================================================
+  // GENERATEUR QR CODE EMBARQUE 100 % HORS LIGNE (Version 1 à 10, Byte Mode, EC-L)
+  // =========================================================================
+  const OfflineQR = (() => {
+    // GF(256) arithmétique pour Reed-Solomon
+    const EXP = new Uint8Array(256);
+    const LOG = new Uint8Array(256);
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      EXP[i] = x;
+      LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+
+    function gfMul(a, b) {
+      if (a === 0 || b === 0) return 0;
+      return EXP[(LOG[a] + LOG[b]) % 255];
+    }
+
+    function rsGeneratorPoly(ecLen) {
+      let poly = [1];
+      for (let i = 0; i < ecLen; i++) {
+        const next = new Array(poly.length + 1).fill(0);
+        const factor = EXP[i];
+        for (let j = 0; j < poly.length; j++) {
+          next[j] ^= poly[j];
+          next[j + 1] ^= gfMul(poly[j], factor);
+        }
+        poly = next;
+      }
+      return poly.slice(1);
+    }
+
+    function rsEncode(data, ecLen) {
+      const gen = rsGeneratorPoly(ecLen);
+      const out = new Array(ecLen).fill(0);
+      for (let i = 0; i < data.length; i++) {
+        const factor = data[i] ^ out[0];
+        out.shift();
+        out.push(0);
+        for (let j = 0; j < ecLen; j++) {
+          out[j] ^= gfMul(gen[j], factor);
+        }
+      }
+      return out;
+    }
+
+    // Paramètres versions 1..6 en mode Byte (ECC niveau L)
+    const SPECS = {
+      1: { total: 26,  ec: 7,  blocks: 1 },
+      2: { total: 44,  ec: 10, blocks: 1 },
+      3: { total: 70,  ec: 15, blocks: 1 },
+      4: { total: 100, ec: 20, blocks: 1 },
+      5: { total: 134, ec: 26, blocks: 1 },
+      6: { total: 172, ec: 18, blocks: 2 }
+    };
+
+    function chooseVersion(byteLen) {
+      for (let v = 1; v <= 6; v++) {
+        const s = SPECS[v];
+        const dataCodewords = s.total - s.ec * s.blocks;
+        const ccBits = v <= 9 ? 8 : 16;
+        // 4 bits mode (0100) + ccBits + 8*byteLen + terminator
+        const maxBytes = Math.floor((dataCodewords * 8 - 4 - ccBits) / 8);
+        if (byteLen <= maxBytes) return v;
+      }
+      throw new Error("Texte trop long pour le générateur QR hors ligne");
+    }
+
+    // Masques fixes d'alignement / timing
+    const ALIGN_POS = {
+      1: [],
+      2: [6, 18],
+      3: [6, 22],
+      4: [6, 26],
+      5: [6, 30],
+      6: [6, 34]
+    };
+
+    function createMatrix(ver) {
+      const size = ver * 4 + 17;
+      const mat = Array.from({ length: size }, () => Array(size).fill(null));
+      const reserved = Array.from({ length: size }, () => Array(size).fill(false));
+
+      function setMod(r, c, val, isFunc = true) {
+        if (r >= 0 && r < size && c >= 0 && c < size) {
+          mat[r][c] = val;
+          if (isFunc) reserved[r][c] = true;
+        }
+      }
+
+      // Finder patterns (3 coins)
+      function drawFinder(topR, leftC) {
+        for (let r = -1; r <= 7; r++) {
+          for (let c = -1; c <= 7; c++) {
+            const rr = topR + r, cc = leftC + c;
+            if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+            const inBorder = r === 0 || r === 6 || c === 0 || c === 6;
+            const inCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+            const isDark = (r >= 0 && r <= 6 && c >= 0 && c <= 6) && (inBorder || inCenter);
+            setMod(rr, cc, isDark ? 1 : 0, true);
+          }
+        }
+      }
+      drawFinder(0, 0);
+      drawFinder(0, size - 7);
+      drawFinder(size - 7, 0);
+
+      // Timing patterns
+      for (let i = 8; i < size - 8; i++) {
+        const v = (i % 2 === 0) ? 1 : 0;
+        if (!reserved[6][i]) setMod(6, i, v, true);
+        if (!reserved[i][6]) setMod(i, 6, v, true);
+      }
+
+      // Alignment patterns
+      const ap = ALIGN_POS[ver] || [];
+      for (let i = 0; i < ap.length; i++) {
+        for (let j = 0; j < ap.length; j++) {
+          const r = ap[i], c = ap[j];
+          if (reserved[r][c]) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              const d = Math.max(Math.abs(dr), Math.abs(dc));
+              setMod(r + dr, c + dc, (d === 2 || d === 0) ? 1 : 0, true);
+            }
+          }
+        }
+      }
+
+      // Dark module
+      setMod(size - 8, 8, 1, true);
+
+      // Réserver zones format info
+      for (let i = 0; i < 9; i++) {
+        if (i < size) { reserved[8][i] = true; reserved[i][8] = true; }
+      }
+      for (let i = 0; i < 8; i++) {
+        reserved[8][size - 1 - i] = true;
+        reserved[size - 1 - i][8] = true;
+      }
+
+      return { mat, reserved, size };
+    }
+
+    function placeData(state, bitStream) {
+      const { mat, reserved, size } = state;
+      let bitIdx = 0;
+      let upward = true;
+
+      for (let col = size - 1; col >= 1; col -= 2) {
+        if (col === 6) col--; // sauter colonne timing verticale
+        const rows = upward
+          ? Array.from({ length: size }, (_, k) => size - 1 - k)
+          : Array.from({ length: size }, (_, k) => k);
+
+        for (const r of rows) {
+          for (const c of [col, col - 1]) {
+            if (!reserved[r][c]) {
+              const bit = bitIdx < bitStream.length ? bitStream[bitIdx++] : 0;
+              mat[r][c] = bit;
+            }
+          }
+        }
+        upward = !upward;
+      }
+    }
+
+    // Masque 0 : (row + col) % 2 === 0
+    function applyMask0(state) {
+      const { mat, reserved, size } = state;
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (!reserved[r][c] && ((r + c) % 2 === 0)) {
+            mat[r][c] ^= 1;
+          }
+        }
+      }
+    }
+
+    // Format info ECC-L (01) + Masque 0 (000) => données 01000
+    function writeFormatInfo(state) {
+      const { mat, size } = state;
+      // Valeur précalculée pour ECC=L (01) et Mask=0 (000) avec BCH(15,5) + XOR 101010000010010
+      const fmtBits = [1,1,1,0,1,1,1,1,1,0,0,0,1,0,0];
+      const coords1 = [
+        [0,8],[1,8],[2,8],[3,8],[4,8],[5,8],[7,8],[8,8],
+        [8,7],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0]
+      ];
+      for (let i = 0; i < 15; i++) {
+        const [r, c] = coords1[i];
+        mat[r][c] = fmtBits[i];
+      }
+      for (let i = 0; i < 8; i++) {
+        mat[8][size - 1 - i] = fmtBits[i];
+      }
+      for (let i = 0; i < 7; i++) {
+        mat[size - 7 + i][8] = fmtBits[8 + i];
+      }
+    }
+
+    function encode(text) {
+      const utf8 = new TextEncoder().encode(text);
+      const ver = chooseVersion(utf8.length);
+      const spec = SPECS[ver];
+      const dataCap = spec.total - spec.ec * spec.blocks;
+
+      // Construction flux de bits
+      const bits = [];
+      function pushBits(val, len) {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1);
+      }
+
+      pushBits(0b0100, 4); // Mode Byte
+      pushBits(utf8.length, 8); // Character count (version <= 9)
+      for (const b of utf8) pushBits(b, 8);
+
+      const maxBits = dataCap * 8;
+      const termLen = Math.min(4, maxBits - bits.length);
+      if (termLen > 0) pushBits(0, termLen);
+      while (bits.length % 8 !== 0) bits.push(0);
+
+      const dataBytes = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let byte = 0;
+        for (let j = 0; j < 8; j++) byte = (byte << 1) | (bits[i + j] || 0);
+        dataBytes.push(byte);
+      }
+      const pads = [0xEC, 0x11];
+      let pIdx = 0;
+      while (dataBytes.length < dataCap) {
+        dataBytes.push(pads[pIdx++ % 2]);
+      }
+
+      // Découpage en blocs + parité Reed-Solomon
+      const blockLen = Math.floor(dataCap / spec.blocks);
+      const dBlocks = [];
+      const eBlocks = [];
+      let offset = 0;
+      for (let b = 0; b < spec.blocks; b++) {
+        const chunk = dataBytes.slice(offset, offset + blockLen);
+        offset += blockLen;
+        dBlocks.push(chunk);
+        eBlocks.push(rsEncode(chunk, spec.ec));
+      }
+
+      const finalBytes = [];
+      for (let i = 0; i < blockLen; i++) {
+        for (let b = 0; b < spec.blocks; b++) finalBytes.push(dBlocks[b][i]);
+      }
+      for (let i = 0; i < spec.ec; i++) {
+        for (let b = 0; b < spec.blocks; b++) finalBytes.push(eBlocks[b][i]);
+      }
+
+      const finalBits = [];
+      for (const byte of finalBytes) {
+        for (let j = 7; j >= 0; j--) finalBits.push((byte >> j) & 1);
+      }
+
+      const state = createMatrix(ver);
+      placeData(state, finalBits);
+      applyMask0(state);
+      writeFormatInfo(state);
+      return state;
+    }
+
+    function renderToCanvas(container, text, pxSize = 190) {
+      container.innerHTML = "";
+      const { mat, size } = encode(text);
+      const quiet = 4;
+      const totalCells = size + quiet * 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = pxSize;
+      canvas.height = pxSize;
+      const ctx = canvas.getContext("2d");
+      const cell = pxSize / totalCells;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, pxSize, pxSize);
+
+      ctx.fillStyle = "#0f172a";
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (mat[r][c] === 1) {
+            const x0 = Math.floor((c + quiet) * cell);
+            const y0 = Math.floor((r + quiet) * cell);
+            const x1 = Math.ceil((c + quiet + 1) * cell);
+            const y1 = Math.ceil((r + quiet + 1) * cell);
+            ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+          }
+        }
+      }
+      container.appendChild(canvas);
+    }
+
+    return { renderToCanvas };
+  })();
+
+  // =========================================================================
+  // LOGIQUE METIER POINTEQR
+  // =========================================================================
+  const KEY_EMPS = "pqr_emps_v1";
+  const KEY_LOGS = "pqr_logs_v1";
+  const KEY_CFG  = "pqr_cfg_v1";
+  const KEY_LAST_TS = "pqr_last_ts_v1";
+
+  let defaultEmps = [
+    { id: "EMP-01", nom: "Jean Mbarga", poste: "Vendeur", debut: "08:00", fin: "17:00" },
+    { id: "EMP-02", nom: "Amina Fotso", poste: "Infirmière (Nuit)", debut: "19:00", fin: "07:00" },
+    { id: "EMP-03", nom: "Paul Essomba", poste: "Pharmacien", debut: "09:00", fin: "18:00" }
+  ];
+
+  let employees = JSON.parse(localStorage.getItem(KEY_EMPS) || "null") || defaultEmps;
+  let logs = JSON.parse(localStorage.getItem(KEY_LOGS) || "[]");
+  let config = JSON.parse(localStorage.getItem(KEY_CFG) || "null") || { tolerance: 10, pin: "1234" };
+  let lastSeenTs = Number(localStorage.getItem(KEY_LAST_TS) || 0);
+
+  let currentFilter = "all";
+  let html5Qr = null;
+  let scanCooldown = false;
+  let overlayTimer = null;
+
+  function saveState() {
+    localStorage.setItem(KEY_EMPS, JSON.stringify(employees));
+    localStorage.setItem(KEY_LOGS, JSON.stringify(logs));
+    localStorage.setItem(KEY_CFG, JSON.stringify(config));
+  }
+
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function toDateStr(d) { return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; }
+  function toTimeStr(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  function hhmmToMin(t) {
+    const [h, m] = t.split(":").map(Number);
+    return h * 60 + m;
+  }
+  function isNightShift(debut, fin) { return hhmmToMin(fin) < hhmmToMin(debut); }
+
+  function beep(ok = true) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = ok ? "sine" : "square";
+      osc.frequency.value = ok ? 880 : 320;
+      gain.gain.value = 0.15;
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start();
+      setTimeout(() => { osc.stop(); ctx.close(); }, ok ? 140 : 280);
+    } catch (e) {}
+  }
+
+  function updateClock() {
+    const now = new Date();
+    document.getElementById("live-clock").textContent = `${toTimeStr(now)}:${pad(now.getSeconds())}`;
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  function switchTab(name, btn) {
+    document.querySelectorAll(".tab-view").forEach(el => el.classList.remove("active"));
+    document.getElementById(`tab-${name}`).classList.add("active");
+    document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    if (name !== "scan") stopCamera();
+    if (name === "journal") renderJournal();
+    if (name === "admin") renderAdmin();
+    if (name === "scan") { renderSimSelect(); renderRecentScans(); }
+  }
+
+  function processBadgePayload(rawText) {
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch (e) {
+      showOverlay("err", "QR INVALIDE", "Badge non reconnu", "Vérifiez que le QR provient de PointeQR");
+      beep(false);
+      return;
+    }
+
+    if (!data.id || !data.nom || !data.debut || !data.fin) {
+      showOverlay("err", "QR INCOMPLET", "Données manquantes", "Re-générez le badge dans l'onglet Admin");
+      beep(false);
+      return;
+    }
+
+    const now = new Date();
+    const nowTs = now.getTime();
+    let clockAlert = false;
+    if (lastSeenTs > 0 && nowTs + 60000 < lastSeenTs) {
+      clockAlert = true;
+    }
+    if (nowTs > lastSeenTs) {
+      lastSeenTs = nowTs;
+      localStorage.setItem(KEY_LAST_TS, String(lastSeenTs));
+    }
+
+    const night = isNightShift(data.debut, data.fin);
+    const todayStr = toDateStr(now);
+    const timeStr = toTimeStr(now);
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+
+    let openLog = null;
+    for (let i = logs.length - 1; i >= 0; i--) {
+      const l = logs[i];
+      if (l.empId === data.id && !l.outTime) {
+        const diffHours = (nowTs - l.inTs) / (1000 * 60 * 60);
+        if (diffHours <= 20) { openLog = l; break; }
+      }
+    }
+
+    if (openLog && (nowTs - openLog.inTs) < 15000) {
+      showOverlay("warn", "DÉJÀ SCANNÉ", data.nom, `Arrivée enregistrée à ${openLog.inTime}`);
+      return;
+    }
+
+    if (!openLog) {
+      const startMin = hhmmToMin(data.debut);
+      let diffMin = nowMin - startMin;
+      if (night && diffMin < -720) diffMin += 1440;
+      const lateMin = diffMin > config.tolerance ? diffMin : 0;
+
+      const entry = {
+        id: "LOG-" + nowTs,
+        empId: data.id,
+        nom: data.nom,
+        debut: data.debut,
+        fin: data.fin,
+        night: night,
+        shiftDate: todayStr,
+        inTs: nowTs,
+        inTime: timeStr,
+        lateMin: lateMin,
+        outTs: null,
+        outTime: null,
+        earlyMin: 0,
+        clockAlert: clockAlert
+      };
+      logs.push(entry);
+      saveState();
+
+      if (lateMin > 0) {
+        showOverlay("warn", "ARRIVÉE • EN RETARD", data.nom, `Retard de ${lateMin} min (${timeStr})`, `Shift : ${data.debut} – ${data.fin}${night ? " (Nuit)" : ""}${clockAlert ? " • ⚠ Horloge modifiée" : ""}`);
+        beep(false);
+      } else {
+        showOverlay("ok", "ARRIVÉE • À L'HEURE", data.nom, `Pointé à ${timeStr}`, `Shift : ${data.debut} – ${data.fin}${night ? " (Nuit)" : ""}${clockAlert ? " • ⚠ Horloge modifiée" : ""}`);
+        beep(true);
+      }
+    } else {
+      const endMin = hhmmToMin(data.fin);
+      let diffToEnd = endMin - nowMin;
+      if (night && nowMin >= hhmmToMin(data.debut) - 180) {
+        diffToEnd = (1440 - nowMin) + endMin;
+      }
+      const earlyMin = diffToEnd > 0 ? diffToEnd : 0;
+
+      openLog.outTs = nowTs;
+      openLog.outTime = timeStr;
+      openLog.earlyMin = earlyMin;
+      if (clockAlert) openLog.clockAlert = true;
+      saveState();
+
+      if (earlyMin > 0) {
+        showOverlay("warn", "DÉPART PRÉCOCE", data.nom, `Sorti ${earlyMin} min avant (${timeStr})`, `Shift : ${data.debut} – ${data.fin}${night ? " (Nuit)" : ""}`);
+        beep(false);
+      } else {
+        showOverlay("ok", "DÉPART NORMAL", data.nom, `Sorti à ${timeStr}`, `Shift : ${data.debut} – ${data.fin}${night ? " (Nuit)" : ""}`);
+        beep(true);
+      }
+    }
+
+    renderRecentScans();
+  }
+
+  function showOverlay(type, badge, name, detail, sub = "") {
+    const ov = document.getElementById("scan-overlay");
+    ov.className = `show ${type}`;
+    document.getElementById("ov-badge").textContent = badge;
+    document.getElementById("ov-name").textContent = name;
+    document.getElementById("ov-detail").textContent = detail;
+    document.getElementById("ov-sub").textContent = sub;
+    clearTimeout(overlayTimer);
+    overlayTimer = setTimeout(closeOverlay, 3500);
+  }
+  function closeOverlay() {
+    document.getElementById("scan-overlay").classList.remove("show");
+  }
+
+  function startCamera() {
+    if (html5Qr) return;
+    if (typeof Html5Qrcode === "undefined") {
+      alert("Librairie caméra non chargée (connectez-vous une fois ou utilisez le test rapide).");
+      return;
+    }
+    html5Qr = new Html5Qrcode("reader");
+    html5Qr.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 230, height: 230 } },
+      (decodedText) => {
+        if (scanCooldown) return;
+        scanCooldown = true;
+        processBadgePayload(decodedText);
+        setTimeout(() => { scanCooldown = false; }, 2200);
+      },
+      () => {}
+    ).then(() => {
+      document.getElementById("btn-start-cam").style.display = "none";
+      document.getElementById("btn-stop-cam").style.display = "inline-flex";
+    }).catch(() => {
+      alert("Caméra inaccessible (utilisez HTTPS ou le mode test rapide en dessous).");
+      html5Qr = null;
+    });
+  }
+
+  function stopCamera() {
+    if (!html5Qr) return;
+    html5Qr.stop().then(() => {
+      html5Qr.clear();
+      html5Qr = null;
+      document.getElementById("btn-start-cam").style.display = "inline-flex";
+      document.getElementById("btn-stop-cam").style.display = "none";
+    }).catch(() => { html5Qr = null; });
+  }
+
+  function renderSimSelect() {
+    const sel = document.getElementById("sim-emp");
+    sel.innerHTML = employees.map(e =>
+      `<option value='${e.id}'>${e.nom} (${e.debut}–${e.fin}${isNightShift(e.debut, e.fin) ? " Nuit" : ""})</option>`
+    ).join("");
+  }
+  function simulateScan() {
+    const id = document.getElementById("sim-emp").value;
+    const emp = employees.find(e => e.id === id);
+    if (!emp) return;
+    const payload = JSON.stringify({ id: emp.id, nom: emp.nom, debut: emp.debut, fin: emp.fin });
+    processBadgePayload(payload);
+  }
+
+  function renderRecentScans() {
+    const box = document.getElementById("recent-scans");
+    const recent = [...logs].reverse().slice(0, 6);
+    if (!recent.length) {
+      box.innerHTML = `<p class="muted">Aucun pointage enregistré pour l'instant.</p>`;
+      return;
+    }
+    box.innerHTML = recent.map(l => {
+      const status = l.outTime
+        ? (l.earlyMin > 0 ? `<span class="pill warn">Dép. précoce -${l.earlyMin}m</span>` : `<span class="pill ok">Terminé</span>`)
+        : (l.lateMin > 0 ? `<span class="pill warn">Retard +${l.lateMin}m</span>` : `<span class="pill ok">En poste</span>`);
+      return `<div class="list-item">
+        <div class="info">
+          <div class="title">${l.nom} ${l.clockAlert ? "⚠" : ""}</div>
+          <div class="meta">${l.shiftDate} • Entrée ${l.inTime}${l.outTime ? " → Sortie " + l.outTime : ""}</div>
+        </div>
+        ${status}
+      </div>`;
+    }).join("");
+  }
+
+  function setTodayJournal() {
+    document.getElementById("journal-date").value = toDateStr(new Date());
+    renderJournal();
+  }
+  function setFilter(f, btn) {
+    currentFilter = f;
+    document.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
+    btn.classList.add("active");
+    renderJournal();
+  }
+
+  function renderJournal() {
+    const dateVal = document.getElementById("journal-date").value || toDateStr(new Date());
+    const dayLogs = logs.filter(l => l.shiftDate === dateVal);
+    const presentIds = new Set(dayLogs.map(l => l.empId));
+    const absents = employees.filter(e => !presentIds.has(e.id));
+
+    const lateCount = dayLogs.filter(l => l.lateMin > 0).length;
+    const earlyCount = dayLogs.filter(l => l.earlyMin > 0).length;
+
+    document.getElementById("st-present").textContent = presentIds.size;
+    document.getElementById("st-late").textContent = lateCount;
+    document.getElementById("st-early").textContent = earlyCount;
+    document.getElementById("st-absent").textContent = absents.length;
+
+    let rows = [];
+    dayLogs.forEach(l => {
+      const isLate = l.lateMin > 0;
+      const isEarly = l.earlyMin > 0;
+      const isIncomplete = !l.outTime;
+      if (currentFilter === "late" && !isLate) return;
+      if (currentFilter === "early" && !isEarly) return;
+      if (currentFilter === "incomplete" && !isIncomplete) return;
+      if (currentFilter === "absent") return;
+
+      let tags = [];
+      if (isLate) tags.push(`<span class="pill warn">Retard +${l.lateMin}m</span>`);
+      else tags.push(`<span class="pill ok">À l'heure</span>`);
+      if (isEarly) tags.push(`<span class="pill warn">Dép. précoce -${l.earlyMin}m</span>`);
+      if (isIncomplete) tags.push(`<span class="pill gray">Départ non scanné</span>`);
+
+      rows.push(`<div class="list-item">
+        <div class="info">
+          <div class="title">${l.nom} ${l.night ? "🌙" : ""}</div>
+          <div class="meta">Shift ${l.debut}–${l.fin} • Entrée ${l.inTime}${l.outTime ? " → Sortie " + l.outTime : ""}</div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-end;">${tags.join("")}</div>
+      </div>`);
+    });
+
+    if (currentFilter === "all" || currentFilter === "absent") {
+      absents.forEach(e => {
+        rows.push(`<div class="list-item">
+          <div class="info">
+            <div class="title">${e.nom}</div>
+            <div class="meta">Shift ${e.debut}–${e.fin} • Aucun scan</div>
+          </div>
+          <span class="pill err">Absent</span>
+        </div>`);
+      });
+    }
+
+    document.getElementById("journal-list").innerHTML = rows.length
+      ? rows.join("")
+      : `<div class="card"><p class="muted">Aucun enregistrement pour ce filtre.</p></div>`;
+  }
+
+  function unlockAdmin() {
+    if (document.getElementById("pin-input").value === config.pin) {
+      document.getElementById("admin-lock").style.display = "none";
+      document.getElementById("admin-content").style.display = "block";
+      document.getElementById("pin-input").value = "";
+      renderAdmin();
+    } else {
+      alert("Code PIN incorrect.");
+    }
+  }
+  function lockAdmin() {
+    document.getElementById("admin-lock").style.display = "block";
+    document.getElementById("admin-content").style.display = "none";
+  }
+
+  function renderAdmin() {
+    document.getElementById("cfg-tolerance").value = config.tolerance;
+    document.getElementById("cfg-pin").value = config.pin;
+    document.getElementById("emp-count").textContent = employees.length;
+    document.getElementById("emp-list").innerHTML = employees.map(e => `
+      <div class="list-item">
+        <div class="info">
+          <div class="title">${e.nom} ${isNightShift(e.debut, e.fin) ? "🌙" : ""}</div>
+          <div class="meta">${e.id} • ${e.poste || "Employé"} • ${e.debut}–${e.fin}</div>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button class="btn btn-outline btn-sm" onclick="showBadge('${e.id}')">QR</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteEmployee('${e.id}')">✕</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function addEmployee() {
+    const nom = document.getElementById("emp-name").value.trim();
+    const poste = document.getElementById("emp-role").value.trim() || "Employé";
+    const debut = document.getElementById("emp-start").value;
+    const fin = document.getElementById("emp-end").value;
+    if (!nom || !debut || !fin) return alert("Remplissez le nom et les horaires.");
+    const num = employees.length + 1;
+    const id = "EMP-" + String(Date.now()).slice(-4) + num;
+    employees.push({ id, nom, poste, debut, fin });
+    saveState();
+    document.getElementById("emp-name").value = "";
+    document.getElementById("emp-role").value = "";
+    renderAdmin();
+    renderSimSelect();
+    showBadge(id);
+  }
+
+  function deleteEmployee(id) {
+    if (!confirm("Supprimer cet employé ?")) return;
+    employees = employees.filter(e => e.id !== id);
+    saveState();
+    renderAdmin();
+    renderSimSelect();
+  }
+
+  function showBadge(id) {
+    const e = employees.find(x => x.id === id);
+    if (!e) return;
+    document.getElementById("bm-name").textContent = e.nom;
+    document.getElementById("bm-role").textContent = e.poste || "Employé";
+    document.getElementById("bm-shift").textContent = `${e.debut} – ${e.fin}${isNightShift(e.debut, e.fin) ? " (Garde de nuit)" : ""}`;
+    document.getElementById("bm-id").textContent = `ID : ${e.id}`;
+    const qrc = document.getElementById("qr-container");
+    const payload = JSON.stringify({ id: e.id, nom: e.nom, debut: e.debut, fin: e.fin });
+    OfflineQR.renderToCanvas(qrc, payload, 196);
+    document.getElementById("badge-modal").classList.add("show");
+  }
+  function closeBadgeModal() {
+    document.getElementById("badge-modal").classList.remove("show");
+  }
+
+  function saveConfig() {
+    config.tolerance = Math.max(0, Number(document.getElementById("cfg-tolerance").value) || 0);
+    const newPin = document.getElementById("cfg-pin").value.trim();
+    if (newPin.length >= 4) config.pin = newPin;
+    saveState();
+  }
+
+  function clearAllLogs() {
+    if (!confirm("Effacer définitivement tout l'historique des pointages ?")) return;
+    logs = [];
+    saveState();
+    renderRecentScans();
+    renderJournal();
+  }
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    });
+  }
+
+  document.getElementById("journal-date").value = toDateStr(new Date());
+  renderSimSelect();
+  renderRecentScans();
+</script>
+</body>
+</html>
